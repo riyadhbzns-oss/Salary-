@@ -271,12 +271,28 @@ function save(p, b, raw, q) {
 `;
 async function call(b){const r=await fetch(sms.url,{method:'POST',body:JSON.stringify({k:sms.key,...b}),signal:AbortSignal.timeout?.(25000)});const j=await r.json();if(!j.ok)throw Error(j.e||'x');return j}
 /* يحوّل رسالة البنك إلى مصروف، أو سبب التجاهل */
-function bank(t,at){t=String(t);if(/otp|one.?time|verification/i.test(t))return{st:'رمز تحقق'};const cr=/\bcredited\b|\brefund|\breceived\b/i.test(t),no=t.match(/a\/c\s+\S*?(\d{4})(?!\S*\d)/i)?.[1]||'',bl=t.match(/(?:Available Balance(?: is)?|Avl\.? Bal(?:ance)?)[:\s]*[A-Z]{3}\s*(\d[\d,]*(?:\.\d+)?)/i)?.[1];
-  const a=t.match(/\b([A-Z]{3})\s*(\d[\d,]*(?:\.\d+)?)/),out=/\b(sent|debited|purchase|spent|paid|withdrawn|withdrawal|used|utili[sz]ed|deducted)\b/i.test(t);if(!a||!(out||cr)||!(+a[2].replace(/,/g,'')>0))return{st:'لم تُفهم'};
-  const amount=r3(+a[2].replace(/,/g,'')),d=t.match(/(\d\d)\/(\d\d)\/(\d{4})(?:\s+(\d\d):(\d\d)(?::(\d\d))?)?/),w=d?new Date(+d[3],d[2]-1,+d[1],+(d[4]||12),+(d[5]||0),+(d[6]||0)):new Date(at||Date.now());if(isNaN(w))return{st:'لم تُفهم'};
-  if(a[1]!==S().cur)return{st:'عملة مختلفة',amount,acc:no};
-  const to=t.match(/\bsent\b.*?\bto\s+(.+?)\s+from\b/i)?.[1],shop=t.match(/\bat\s+(.+?)(?=\s+(?:on|from|using)\b|[.,]\s|$)/i)?.[1],nm=(to||shop||'').replace(/X{3,}/g,'…').trim().slice(0,50);
-  return{amount,acc:no,bal:bl?+bl.replace(/,/g,''):null,date:iso(w),at:w.getTime(),kind:cr?'credit':/^Apple Pay/.test(t)?'pay':to?'sent':'debit',note:cr?'إيداع':nm?(to?'تحويل إلى ':'')+nm:/withdraw/i.test(t)?'سحب نقدي':'خصم من البنك'}}
+const CU='OMR|SAR|AED|KWD|BHD|QAR|EGP|JOD|USD|EUR|GBP|INR|TRY|THB|MYR|PKR|CHF|R\\.?\\s?O\\.?|RIALS?|ر\\.?\\s?ع\\.?|ريال',NU='(\\d[\\d,]*(?:\\.\\d+)?|\\.\\d+)',PV=2;
+const BAL=new RegExp('(?:(?:new |your |current )*(?:available |avl\\.? ?|avail\\.? ?)?(?:bal(?:ance)?\\b)|الرصيد(?: المتاح| المتوفر| الحالي)?)[^\\d]{0,30}?(?:'+CU+')?\\s*'+NU,'i'),A1=new RegExp('(?:^|[^A-Za-z\\u0600-\\u06FF])('+CU+')\\s*[:.]?\\s*'+NU,'i'),A2=new RegExp(NU+'\\s*('+CU+')(?![A-Za-z\\u0600-\\u06FF])','i');
+const MON='jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec';
+function when(t,at){const T='(?:[\\s,T]+(?:at\\s+)?(\\d{1,2}):(\\d\\d)(?::(\\d\\d))?\\s*([AP]M)?)?';let m,y,mo,d;
+  if(m=t.match(new RegExp('\\b(\\d{4})-(\\d\\d)-(\\d\\d)'+T,'i')))[y,mo,d]=[+m[1],+m[2],+m[3]];
+  else if(m=t.match(new RegExp('\\b(\\d{1,2})[/.-](\\d{1,2})[/.-](\\d{4}|\\d\\d)\\b'+T,'i')))[d,mo,y]=[+m[1],+m[2],+m[3]];
+  else if(m=t.match(new RegExp('\\b(\\d{1,2})[ /-]('+MON+')[a-z]*[ ,/-]+(\\d{4}|\\d\\d)\\b'+T,'i')))[d,mo,y]=[+m[1],MON.split('|').indexOf(m[2].toLowerCase())+1,+m[3]];
+  if(!m)return new Date(at||Date.now());if(y<100)y+=2000;let h=m[4]===undefined?12:+m[4];const ap=(m[7]||'').toUpperCase();if(ap==='PM'&&h<12)h+=12;if(ap==='AM'&&h===12)h=0;
+  const w=new Date(y,mo-1,d,h,+(m[5]||0),+(m[6]||0));return isNaN(w)||Math.abs(w-Date.now())>4e10?new Date(at||Date.now()):w}
+function bank(raw,at){const t=String(raw).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/[٠-٩]/g,c=>c.charCodeAt(0)-1632).replace(/٫/g,'.').replace(/[\s\u00a0]+/g,' ').trim();
+  if(/^(shortcut ?input|مدخلات الاختصار|messages?|text|t)$/i.test(t))return{st:'ليست رسالة'};
+  if(/\botp\b|one.?time|verification|رمز التحقق/i.test(t))return{st:'رمز تحقق'};if(/declin|unsuccessful|\bfailed\b|insufficient|مرفوض|فشل/i.test(t))return{st:'عملية لم تتم'};
+  const x=t.replace(BAL,' '),no=t.match(/(?:a\/c|account|acct|حسابك?)\.?\s*(?:no\.?|number|ending(?: with| in)?|رقم)?\s*:?\s*[^\s\d]*\S*?(\d{4})(?![\dX*])/i)?.[1]||'',bl=t.match(BAL)?.[1];
+  const a1=x.match(A1),a2=a1?null:x.match(A2),val=a1?a1[2]:a2?.[1],cu=(a1?a1[1]:a2?.[2]||'').toUpperCase(),out=/\b(sent|debit(?:ed)?|purchased?|spent|paid|payment|pos|withdrawn?|withdrawal|used|utili[sz]ed|deducted|charged|transferr?ed|transfer)\b|خصم|سحب|شراء|دفع|تحويل|حوالة/i.test(x),cr=/\bcredited\b|\brefund|\breceived\b|\bdeposit|إيداع|ايداع|أودع|وارد/i.test(x)&&!/\bdebited\b|have sent|from your|خصم/i.test(x);
+  const amount=r3(+String(val||'').replace(/,/g,''));if(!val||!(amount>0)||!(out||cr))return{st:'لم تُفهم'};
+  const w=when(t,at),code=/^[A-Z]{3}$/.test(cu)?cu:S().cur;if(code!==S().cur)return{st:'عملة مختلفة',amount,acc:no};
+  const to=x.match(/\b(?:sent|transferr?ed|paid|transfer)\b.*?\bto\s+(?!your)(.+?)(?=\s+(?:from|on|using|via)\b|[.,]\s|[.,]?$)/i)?.[1],shop=x.match(/\bat\s+(?!\d)(.+?)(?=\s+(?:on|from|using|via|dated)\b|[.,]\s|[.,]?$)/i)?.[1],nm=(to||shop||'').replace(/X{3,}/g,'…').trim().slice(0,50);
+  return{amount,acc:no,bal:bl?+bl.replace(/,/g,''):null,date:iso(w),at:w.getTime(),kind:cr?'credit':/^Apple Pay/.test(t)?'pay':to?'sent':'debit',note:cr?'إيداع':nm?(to?'تحويل إلى ':'')+nm:/withdr|سحب/i.test(t)?'سحب نقدي':'خصم من البنك'}}
+/* يخفي الأرقام الطويلة من نص رسالة قبل نسخها للدعم */
+const mask=t=>t.replace(/[\dX*]{6,}/g,'XXXX').replace(/(a\/c|account|acct|card)(\D{0,12})\d{4}/gi,'$1$2XXXX').replace(BAL,z=>z.replace(/\d/g,'0'));
+/* بعد تحسين القراءة نعيد قراءة ما لم يُفهم من قبل */
+async function reread(){if(sms.pv===PV||!S())return;const r=sms.log.filter(l=>l.raw);sms.pv=PV;sms.log=sms.log.filter(l=>!l.raw);smsSave();if(r.length)await pull(false,r.map((l,i)=>({id:'r'+i,t:l.raw,at:l.at})))}
 let busy=false,smsErr='',test='';
 const keyWhy=()=>'الكود المنشور في Google قديم أو نُسخ من مكان آخر. انسخ الكود من الخطوة 1، والصقه مكان القديم، ثم انشر نسخة جديدة.';
 const hm=t=>new Date(t).toLocaleString('ar-u-nu-latn',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
@@ -302,17 +318,17 @@ async function pull(say,mine){if(busy||!S()||!mine&&(!WEB||mode!=='local'||!sms.
           else if(man){const{id,...v}=man;set(id,{...v,sms:true,acc:b.acc||v.acc||''});b.st='مسجلة يدويًا'}
           else if(fx){const{id,...v}=fx;set(id,{...v,paid:{...v.paid,[c.a]:true}});set(key,{kind:'mv',type:'fix',acc:b.acc,amount:b.amount,date:b.date,at:b.at,note:v.name});pd.push(v.name);b.st=`التزام: ${v.name}`}
           else{const like=/^خصم من البنك$/.test(b.note)?null:of('exp').filter(e=>e.note===b.note).sort((x,y)=>(y.at||0)-(x.at||0))[0];set(key,{kind:'exp',amount:b.amount,cat:like?.cat||'يومي',note:b.note,acc:b.acc,date:b.date,at:b.at,sms:true});ad.push([key,b])}}}
-      sms.log.unshift({st:b.st||'خُصمت',amount:b.amount||0,note:b.note||'',at:b.at||g.at,kind:b.kind||'',key:b.key||'',acc:b.acc||''})}
+      sms.log.unshift({st:b.st||'خُصمت',amount:b.amount||0,note:b.note||'',at:b.at||g.at,kind:b.kind||'',key:b.key||'',acc:b.acc||'',...(b.st==='لم تُفهم'||b.st==='ليست رسالة'?{raw:String(g.t).slice(0,400)}:{})})}
     sms.log=sms.log.slice(0,300);if(!mine)sms.last=Date.now();smsSave();if(stamp())persist('settings',S());
     if(got.length){if(!mine)await call({a:'ack',ids:got.map(g=>g.id)}).catch(()=>{});if(!$('#dlg').open)render()}
     const msg=[ad.length===1?`خُصم ${mt(ad[0][1].amount)}${ad[0][1].acc?` من ${aname(ad[0][1].acc)}`:''}، ${ad[0][1].note}`:ad.length?`خُصم ${mt(sum(ad,a=>a[1].amount))} من ${ad.length} رسائل`:'',pd.length?`سُجّل دفع ${pd.join(' و')}`:'',tr.length?`تحويل بين حساباتك ${mt(sum(tr))}، لم يُحسب مصروفًا`:'',inn.length?`وصلك ${mt(sum(inn))}`:''].filter(Boolean).join('. ');
     if(msg)toast(msg,()=>{for(const[id,v]of old){v?items.set(id,v):items.delete(id);persist(id,v||null)}if(stamp())persist('settings',S());render()});
-    else if(say)toast(mine?({'مكررة':'هذه الرسالة مسجلة من قبل','لم تُفهم':'لم أجد مبلغ خصم في هذا النص','رمز تحقق':'هذا رمز تحقق، لم أسجله','عملة مختلفة':'الرسالة بعملة غير عملة التطبيق','مسجلة يدويًا':'المبلغ مسجل من قبل بيدك'})[L[0]?.b.st]||'لم يتغير شيء':'لا رسائل جديدة')}
+    else if(say)toast(mine?({'مكررة':'هذه الرسالة مسجلة من قبل','لم تُفهم':'لم أجد مبلغ خصم في هذا النص','رمز تحقق':'هذا رمز تحقق، لم أسجله','عملية لم تتم':'هذه عملية لم تتم، فلم أخصمها','عملة مختلفة':'الرسالة بعملة غير عملة التطبيق','مسجلة يدويًا':'المبلغ مسجل من قبل بيدك'})[L[0]?.b.st]||'لم يتغير شيء':'لا رسائل جديدة')}
   catch(e){if(mine){toast('تعذّر تسجيل الرسالة');return}smsErr=e.message==='key'?keyWhy():'تعذّر الوصول إلى رابط Google. تأكد أن الوصول مضبوط على Anyone.';if(say)toast(smsErr)}
   finally{busy=false;if(open?.k==='sms'&&$('#smst'))$('#smst').innerHTML=smsState()}}
 const splitM=t=>String(t).split(/\n\s*\n|\n(?=\s*(?:Dear |You have |Your |[A-Z]{3} ?\d))/).map(x=>x.trim()).filter(x=>x.length>7),eat=t=>{const a=splitM(t);if(!a.length)return false;pull(true,a.map((x,i)=>({id:'p'+i,t:x,at:Date.now()})));return true};
 async function pasteSms(){let t='';try{t=await navigator.clipboard.readText()}catch{}if(/[A-Z]{3}\s*\d/.test(t)&&splitM(t).some(x=>!['لم تُفهم','رمز تحقق'].includes(bank(x,Date.now()).st)))eat(t);else sheet('paste')}
-const smsState=()=>!sms.url?'<b>غير مربوط بعد</b><span>اتبع الخطوات الثلاث بالترتيب.</span>':smsErr?`<b>يوجد خطأ في الربط</b><span>${smsErr}</span>`:`<b>${sms.last?'الربط يعمل':'نتحقق من الربط…'}</b>${sms.last?`<span>آخر تحديث ${new Date(sms.last).toLocaleTimeString('ar-u-nu-latn',{hour:'numeric',minute:'2-digit'})}</span>`:''}${sms.last&&sms.v<3?'<span style="color:var(--bad)">كود Google قديم. انسخ الكود الجديد من الخطوة 1 وانشره.</span>':''}${sms.last&&sms.v>2?`<span>${pingT(sms.ping)}</span>`:''}${sms.log.slice(0,5).map(l=>`<span class="row"><span>${l.acc?esc(aname(l.acc))+'، ':''}${esc(l.note||'رسالة')}${l.note===l.st?'':'، '+esc(l.st)}</span><span class="n">${l.amount?m(l.amount):''}</span></span>`).join('')}`;
+const smsState=()=>!sms.url?'<b>غير مربوط بعد</b><span>اتبع الخطوات الثلاث بالترتيب.</span>':smsErr?`<b>يوجد خطأ في الربط</b><span>${smsErr}</span>`:`<b>${sms.last?'الربط يعمل':'نتحقق من الربط…'}</b>${sms.last?`<span>آخر تحديث ${new Date(sms.last).toLocaleTimeString('ar-u-nu-latn',{hour:'numeric',minute:'2-digit'})}</span>`:''}${sms.last&&sms.v<3?'<span style="color:var(--bad)">كود Google قديم. انسخ الكود الجديد من الخطوة 1 وانشره.</span>':''}${sms.last&&sms.v>2?`<span>${pingT(sms.ping)}</span>`:''}${sms.log.slice(0,5).map((l,i)=>l.raw?`<div style="border-top:1px solid var(--line);padding-top:8px"><span>${l.st==='ليست رسالة'?'وصلت الكلمة نفسها بدل الرسالة. في سطر t احذف النص، واختر Shortcut Input من الشريط فوق لوحة المفاتيح.':'وصل هذا النص ولم أجد فيه عملية:'}</span><p dir="ltr" style="overflow-wrap:anywhere;font-size:14px;text-align:left;margin:6px 0">${esc(l.raw)}</p>${l.st==='ليست رسالة'?'':`<button type="button" style="background:var(--line)" data-rawcp="${i}">انسخ النص بعد إخفاء الأرقام</button>`}</div>`:l.st==='لم تُفهم'?'<span>رسالة قديمة لم تُفهم ولم يُحفظ نصها. الصقها من زر «الصق رسالة البنك».</span>':`<span class="row"><span>${l.acc?esc(aname(l.acc))+'، ':''}${esc(l.note||'رسالة')}${l.note===l.st?'':'، '+esc(l.st)}</span><span class="n">${l.amount?m(l.amount):''}</span></span>`).join('')}`;
 const cp=(t,x)=>`<button type="button" class="g" style="width:100%;margin:6px 0" data-cp="${t}">${x}</button>`;
 /* النسخ الاحتياطي */
 const bk=()=>{try{return +localStorage.getItem('murattab-bk')||0}catch{return 0}},bkd=()=>{try{localStorage.setItem('murattab-bk',Date.now())}catch{}};
@@ -485,6 +501,7 @@ document.addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b
   else if(d.totr){const id=d.totr,v=items.get(id);close();put(id,{kind:'mv',type:'tr',acc:v.acc||'',to:'',amount:v.amount,date:v.date,at:v.at||Date.now()});toast('لم يعد محسوبًا من المصروفات',()=>put(id,v))}
   else if(d.cp){const t={code:gs,trig:()=>TRIG,alink}[d.cp](),o=b.textContent;if(!t){$('#err').textContent='احفظ الرابط في الخطوة 2 أولًا.';return}(navigator.clipboard?.writeText(t)||Promise.reject()).then(()=>{b.textContent='تم النسخ';setTimeout(()=>b.textContent=o,1500)}).catch(()=>{const a=document.createElement('textarea');a.value=t;a.dir='ltr';a.readOnly=true;b.after(a);a.select()})}
   else if('paste'in d)pasteSms();
+  else if(d.rawcp){const t=mask(sms.log[d.rawcp]?.raw||'');navigator.clipboard?.writeText(t).then(()=>b.textContent='تم النسخ').catch(()=>{})}
   else if('smstest'in d)selftest();
   else if('unlink'in d){sms={url:'',key:'',log:[]};try{localStorage.removeItem('murattab-sms')}catch{}close();toast('أُلغي الربط. احذف الأتمتة من الاختصارات أيضًا')}
   else if(d.day){const on=dsel!==d.day;dsel=on?d.day:'';render();if(on)$('#q').scrollIntoView({block:'center',behavior:'smooth'})}
@@ -536,7 +553,7 @@ addEventListener('storage',e=>{if(e.key==='murattab'&&mode==='local')local()});
 function local(){if(!window.claude?.use)dl={save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)}};let a=[];try{a=JSON.parse(localStorage.getItem('murattab')||'[]')}catch{}become('local',new Map(a))}
 async function boot(h){view=h?.view||fromH()||'day';typed=h?.typed||'';$('nav').hidden=$('#set').hidden=true;
   const later=()=>{if(h?.open&&S()){sheet(h.open.k,h.open.id,h.open.pre,h.vals);open.dated=h.open.dated}h=null};
-  if(!window.claude?.use){local();later();pull();setInterval(()=>document.hidden||pull(),2e4);return}
+  if(!window.claude?.use){local();later();reread().finally(()=>pull());setInterval(()=>document.hidden||pull(),2e4);return}
   const T=setTimeout(()=>{if(mode==='load')waiting()},10000);
   claude.use('dictation').then(d=>{dict=d;d?.onPartial(({text})=>heard((base+' '+text).trim()));d?.onFinal(({text})=>{base=(base+' '+text).trim();heard(base)});d?.onState(({state})=>micOn(state!=='idle'))}).catch(()=>{});
   claude.use('downloads').then(d=>dl=d).catch(()=>{});
