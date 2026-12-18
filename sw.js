@@ -1,5 +1,5 @@
 // الشبكة أولًا حتى تصل التحديثات فورًا، والنسخة المحفوظة عند انقطاع الإنترنت.
-const C = 'murattab-v2', FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-180.png', 'icon-512.png'];
+const C = 'murattab-v3', FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-180.png', 'icon-512.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(FILES))); });
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('murattab-') && k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())));
