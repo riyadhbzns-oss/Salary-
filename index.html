@@ -232,29 +232,41 @@ const WEB=!window.claude?.use,GURL=/^https:\/\/script\.google\.com\/macros\/s\/[
 let sms={url:'',key:'',log:[]};try{const j=JSON.parse(localStorage.getItem('murattab-sms'));if(j?.key)sms={url:'',log:[],...j}}catch{}
 const smsSave=()=>{try{localStorage.setItem('murattab-sms',JSON.stringify(sms))}catch{}};
 const smsKey=()=>{if(!sms.key){sms.key=[...crypto.getRandomValues(new Uint8Array(18))].map(b=>b.toString(16).padStart(2,'0')).join('');smsSave()}return sms.key};
-const PH='الصق_المفتاح_هنا';
-const gs=()=>`// مرتّب: صندوق بريد صغير لرسائل البنك. لا تشارك هذا الكود، ففيه مفتاحك.
-const KEY = '${smsKey()}';
+const smsW=()=>{smsKey();if(!sms.w){sms.w=[...crypto.getRandomValues(new Uint8Array(9))].map(b=>b.toString(16).padStart(2,'0')).join('');smsSave()}return sms.w},alink=()=>sms.url?sms.url+'?w='+smsW():'';
+/* مفتاحان: KEY للقراءة ويبقى داخل التطبيق، و W للإرسال فقط وهو ضمن رابط الأتمتة */
+const gs=()=>String.raw`// مرتّب 3: صندوق بريد صغير لرسائل البنك. لا تشارك هذا الكود.
+const KEY = '${smsKey()}', W = '${smsW()}', CUR = '${S()?.cur||'OMR'}';
 const out = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
-function doGet() { return ContentService.createTextOutput('Murattab is running'); }
+function doGet() { return ContentService.createTextOutput('Murattab 3 is running'); }
 function doPost(e) {
-  let b;
-  try { b = JSON.parse(e.postData.contents); } catch (x) { return out({ ok: false, e: 'json' }); }
-  if (!b || String(b.k || b.K || '').trim() !== KEY) return out({ ok: false, e: 'key' });
-  const p = PropertiesService.getScriptProperties();
+  const p = PropertiesService.getScriptProperties(), q = (e && e.parameter) || {}, raw = (e && e.postData && e.postData.contents) || '';
+  let b = null;
+  try { b = JSON.parse(raw); } catch (x) {}
+  if (q.w !== undefined) return out(String(q.w).trim() === W ? save(p, b, raw, q) : { ok: false, e: 'link', msg: 'رابط الأتمتة قديم. انسخه من مرتب من جديد' });
+  if (!b || String(b.k || b.K || '').trim() !== KEY) return out({ ok: false, e: 'key', msg: 'استخدم رابط الأتمتة من مرتب' });
   if (b.a === 'pull') {
     const all = p.getProperties();
-    return out({ ok: true, v: 2, items: Object.keys(all).filter(k => k.indexOf('m_') === 0).sort().map(k => Object.assign({ id: k }, JSON.parse(all[k]))) });
+    return out({ ok: true, v: 3, ping: all.ping ? JSON.parse(all.ping) : null, items: Object.keys(all).filter(k => k.indexOf('m_') === 0).sort().map(k => Object.assign({ id: k }, JSON.parse(all[k]))) });
   }
   if (b.a === 'ack') {
     (b.ids || []).forEach(id => { if (/^m_/.test(id)) p.deleteProperty(id); });
     return out({ ok: true });
   }
-  const t = String(b.t || b.T || '').replace(/a\\/c \\S*?(\\d{4})(?!\\S*\\d)/g, 'a/c $1').replace(/Txn Id \\S+/g, '').slice(0, 400);
-  if (!t || /otp|one.?time|verification|password/i.test(t)) return out({ ok: true, skipped: true });
-  if (p.getKeys().length > 400) return out({ ok: false, e: 'full' });
-  p.setProperty('m_' + Date.now() + '_' + Math.floor(Math.random() * 1e6), JSON.stringify({ t: t, at: Date.now() }));
-  return out({ ok: true });
+  return out(save(p, b, raw, q));
+}
+function save(p, b, raw, q) {
+  let t = '';
+  if (b && typeof b === 'object') {
+    if (b.amount) {
+      const n = String(b.amount).replace(/[٠-٩]/g, c => c.charCodeAt(0) - 1632).replace('٫', '.').match(/\d[\d,]*(\.\d+)?/);
+      t = n ? 'Apple Pay paid ' + CUR + ' ' + n[0] + ' at ' + String(b.shop || 'Apple Pay') : '';
+    } else t = String(b.t || b.T || Object.keys(b).filter(k => k !== 'k' && k !== 'K').map(k => String(b[k])).join(' '));
+  } else t = String(q.t || q.T || raw);
+  t = t.replace(/a\/c \S*?(\d{4})(?!\S*\d)/g, 'a/c $1').replace(/Txn Id \S+/g, '').trim().slice(0, 400);
+  const r = t.length < 8 ? 'empty' : /otp|one.?time|verification|password/i.test(t) ? 'otp' : p.getKeys().length > 400 ? 'full' : 'saved';
+  if (t.indexOf('murattab check') !== 0) p.setProperty('ping', JSON.stringify({ at: Date.now(), r: r }));
+  if (r === 'saved') p.setProperty('m_' + Date.now() + '_' + Math.floor(Math.random() * 1e6), JSON.stringify({ t: t, at: Date.now() }));
+  return { ok: r !== 'full', saved: r === 'saved', msg: { empty: 'الاتصال سليم. لا يوجد نص رسالة، وهذا طبيعي عند التشغيل اليدوي', otp: 'رمز تحقق، لم يُحفظ', full: 'الصندوق ممتلئ. افتح مرتب', saved: 'وصلت الرسالة' }[r] };
 }
 `;
 async function call(b){const r=await fetch(sms.url,{method:'POST',body:JSON.stringify({k:sms.key,...b}),signal:AbortSignal.timeout?.(25000)});const j=await r.json();if(!j.ok)throw Error(j.e||'x');return j}
@@ -264,23 +276,24 @@ function bank(t,at){t=String(t);if(/otp|one.?time|verification/i.test(t))return{
   const amount=r3(+a[2].replace(/,/g,'')),d=t.match(/(\d\d)\/(\d\d)\/(\d{4})(?:\s+(\d\d):(\d\d)(?::(\d\d))?)?/),w=d?new Date(+d[3],d[2]-1,+d[1],+(d[4]||12),+(d[5]||0),+(d[6]||0)):new Date(at||Date.now());if(isNaN(w))return{st:'لم تُفهم'};
   if(a[1]!==S().cur)return{st:'عملة مختلفة',amount,acc:no};
   const to=t.match(/\bsent\b.*?\bto\s+(.+?)\s+from\b/i)?.[1],shop=t.match(/\bat\s+(.+?)(?=\s+(?:on|from|using)\b|[.,]\s|$)/i)?.[1],nm=(to||shop||'').replace(/X{3,}/g,'…').trim().slice(0,50);
-  return{amount,acc:no,bal:bl?+bl.replace(/,/g,''):null,date:iso(w),at:w.getTime(),kind:cr?'credit':to?'sent':'debit',note:cr?'إيداع':nm?(to?'تحويل إلى ':'')+nm:/withdraw/i.test(t)?'سحب نقدي':'خصم من البنك'}}
+  return{amount,acc:no,bal:bl?+bl.replace(/,/g,''):null,date:iso(w),at:w.getTime(),kind:cr?'credit':/^Apple Pay/.test(t)?'pay':to?'sent':'debit',note:cr?'إيداع':nm?(to?'تحويل إلى ':'')+nm:/withdraw/i.test(t)?'سحب نقدي':'خصم من البنك'}}
 let busy=false,smsErr='',test='';
-async function keyWhy(){let ph=false;try{const r=await fetch(sms.url,{method:'POST',body:JSON.stringify({k:PH,a:'ack',ids:[]}),signal:AbortSignal.timeout?.(25000)});ph=(await r.json()).ok}catch{}
-  return ph?'نسيت وضع المفتاح في كود Google. انسخ الكود من الخطوة 1 والصقه مكان القديم، ثم انشر نسخة جديدة.':'المفتاح هنا غير المفتاح في كود Google. انسخ المفتاح من أول سطر في كود Google، والصقه في خانة المفتاح بالخطوة 2.'}
+const keyWhy=()=>'الكود المنشور في Google قديم أو نُسخ من مكان آخر. انسخ الكود من الخطوة 1، والصقه مكان القديم، ثم انشر نسخة جديدة.';
+const hm=t=>new Date(t).toLocaleString('ar-u-nu-latn',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
+const pingT=p=>!p?'الآيفون لم يتصل بعد. راجع الخطوة 3.':`آخر اتصال من الآيفون: ${hm(p.at)}، ${({empty:'وصل بلا نص. إن كان من رسالة حقيقية، فاجعل قيمة الحقل Shortcut Input',otp:'رمز تحقق وتجاهلناه',full:'الصندوق ممتلئ',saved:'ووصلت الرسالة'})[p.r]||''}.`;
 /* يرسل رسالة اختبار ثم يقرؤها، ليحدد هل العطل في Google أم في أتمتة الآيفون */
 async function selftest(){if(busy)return;const set=h=>{test=h;if($('#smtest'))$('#smtest').innerHTML=h};if(!sms.url)return set('<b>احفظ الرابط في الخطوة 2 أولًا</b>');busy=true;set('<span>نفحص…</span>');
-  try{const id='murattab check '+Date.now();await call({t:id});const r=await call({a:'pull'}),mine=r.items.filter(i=>/^murattab check /.test(i.t)),ok=mine.some(i=>i.t===id),w=r.items.length-mine.length;if(mine.length)await call({a:'ack',ids:mine.map(i=>i.id)});
-    set(ok?`<b>التطبيق وGoogle سليمان</b><span>${w?`وجدنا ${w} من رسائل البنك وجارٍ تسجيلها.`:sms.log.length?'لا توجد رسائل بنك جديدة في الانتظار.':'لم تصل أي رسالة من الآيفون بعد. إن وصلتك رسالة من البنك بعد إنشاء الأتمتة، فراجع الخطوة 3: الحرفان k و t، والمفتاح، و«تشغيل فورًا».'}</span>`:'<b>وصلنا إلى Google لكن الرسالة لم تُحفظ</b><span>انسخ الكود من الخطوة 1 وانشر نسخة جديدة.</span>')}
-  catch(e){set(`<b>العطل بين التطبيق وGoogle</b><span>${e.message==='key'?await keyWhy():'تعذّر الوصول إلى الرابط. تأكد أن Who has access على Anyone، وأن الإنترنت يعمل.'}</span>`)}
+  try{const id='murattab check '+Date.now(),w0=await (await fetch(alink(),{method:'POST',body:JSON.stringify({t:id}),signal:AbortSignal.timeout?.(25000)})).json();if(!w0.ok)throw Error('key');const r=await call({a:'pull'}),mine=r.items.filter(i=>/^murattab check /.test(i.t)),ok=mine.some(i=>i.t===id),w=r.items.length-mine.length;if(mine.length)await call({a:'ack',ids:mine.map(i=>i.id)});
+    set(ok?`<b>التطبيق وGoogle سليمان</b><span>${w?`وجدنا ${w} من رسائل البنك وجارٍ تسجيلها.`:sms.log.length?'لا توجد رسائل بنك جديدة في الانتظار.':'لم تصل أي رسالة من الآيفون بعد.'}</span><span>${pingT(r.ping)}</span>`:'<b>وصلنا إلى Google لكن الرسالة لم تُحفظ</b><span>انسخ الكود من الخطوة 1 وانشر نسخة جديدة.</span>')}
+  catch(e){set(`<b>العطل بين التطبيق وGoogle</b><span>${e.message==='key'?keyWhy():'تعذّر الوصول إلى الرابط. تأكد أن Who has access على Anyone، وأن الإنترنت يعمل.'}</span>`)}
   finally{busy=false;pull()}}
-async function pull(say){if(!WEB||mode!=='local'||!S()||!sms.url||busy)return;busy=true;
-  try{const res=await call({a:'pull'}),got=res.items;smsErr='';sms.v=res.v||1;if(mode!=='local'||!S())return;const c=cyc(),old=new Map(),set=(id,v)=>{if(!old.has(id))old.set(id,items.get(id));v?items.set(id,v):items.delete(id);persist(id,v)},ad=[],pd=[],tr=[],inn=[],near=(x,b,ms)=>x.amount===b.amount&&Math.abs((x.at||0)-b.at)<ms;
+async function pull(say,mine){if(busy||!S()||!mine&&(!WEB||mode!=='local'||!sms.url))return;busy=true;
+  try{const res=mine?{items:mine}:await call({a:'pull'}),got=res.items;if(!mine){smsErr='';sms.v=res.v||1;sms.ping=res.ping||null}if(!S()||!mine&&mode!=='local')return;const c=cyc(),old=new Map(),set=(id,v)=>{if(!old.has(id))old.set(id,items.get(id));v?items.set(id,v):items.delete(id);persist(id,v)},ad=[],pd=[],tr=[],inn=[],near=(x,b,ms)=>x.amount===b.amount&&Math.abs((x.at||0)-b.at)<ms;
     const L=got.map(g=>({g,b:bank(g.t,g.at)})).sort((x,y)=>(x.b.at||0)-(y.b.at||0));
     for(const{g,b}of L){
       if(b.acc){addAcct(b.acc);const k='acct-'+b.acc,a=items.get(k);if(b.bal!==null&&b.bal!==undefined&&b.at>=(a.balAt||0)){items.set(k,{...a,bal:b.bal,balAt:b.at});persist(k,items.get(k))}}
       if(b.amount&&!b.st){const key=`sms-${b.at}-${Math.round(b.amount*1000)}${b.kind==='credit'?'-in':''}${b.acc?'-'+b.acc:''}`,same=l=>!l.acc||!b.acc||l.acc===b.acc;b.key=key;
-        if(sms.log.some(l=>l.key===key||l.kind&&l.kind!=='credit'&&b.kind!=='credit'&&l.kind!==b.kind&&same(l)&&near(l,b,12e4)))b.st='مكررة';
+        if(sms.log.some(l=>l.key===key||l.kind&&l.kind!=='credit'&&b.kind!=='credit'&&l.kind!==b.kind&&same(l)&&near(l,b,12e4))){b.st='مكررة';const t=b.acc&&of('exp').find(e=>e.sms&&!e.acc&&near(e,b,12e4));if(t){const{id,...v}=t;set(id,{...v,acc:b.acc})}}
         else if(b.kind==='credit'){const e=b.acc&&of('exp').find(e=>e.sms&&e.acc&&e.acc!==b.acc&&near(e,b,18e4));
           if(e){set(e.id,null);const i=ad.findIndex(x=>x[0]===e.id);if(i>=0)ad.splice(i,1);set(key,{kind:'mv',type:'tr',acc:e.acc,to:b.acc,amount:b.amount,date:b.date,at:e.at});tr.push(b);b.st='تحويل بين حساباتك'}
           else{set(key,{kind:'mv',type:'in',acc:b.acc,amount:b.amount,date:b.date,at:b.at,note:'إيداع'});inn.push(b);b.st='إيداع'}}
@@ -290,18 +303,20 @@ async function pull(say){if(!WEB||mode!=='local'||!S()||!sms.url||busy)return;bu
           else if(fx){const{id,...v}=fx;set(id,{...v,paid:{...v.paid,[c.a]:true}});set(key,{kind:'mv',type:'fix',acc:b.acc,amount:b.amount,date:b.date,at:b.at,note:v.name});pd.push(v.name);b.st=`التزام: ${v.name}`}
           else{const like=/^خصم من البنك$/.test(b.note)?null:of('exp').filter(e=>e.note===b.note).sort((x,y)=>(y.at||0)-(x.at||0))[0];set(key,{kind:'exp',amount:b.amount,cat:like?.cat||'يومي',note:b.note,acc:b.acc,date:b.date,at:b.at,sms:true});ad.push([key,b])}}}
       sms.log.unshift({st:b.st||'خُصمت',amount:b.amount||0,note:b.note||'',at:b.at||g.at,kind:b.kind||'',key:b.key||'',acc:b.acc||''})}
-    sms.log=sms.log.slice(0,300);sms.last=Date.now();smsSave();if(stamp())persist('settings',S());
-    if(got.length){await call({a:'ack',ids:got.map(g=>g.id)}).catch(()=>{});if(!$('#dlg').open)render()}
+    sms.log=sms.log.slice(0,300);if(!mine)sms.last=Date.now();smsSave();if(stamp())persist('settings',S());
+    if(got.length){if(!mine)await call({a:'ack',ids:got.map(g=>g.id)}).catch(()=>{});if(!$('#dlg').open)render()}
     const msg=[ad.length===1?`خُصم ${mt(ad[0][1].amount)}${ad[0][1].acc?` من ${aname(ad[0][1].acc)}`:''}، ${ad[0][1].note}`:ad.length?`خُصم ${mt(sum(ad,a=>a[1].amount))} من ${ad.length} رسائل`:'',pd.length?`سُجّل دفع ${pd.join(' و')}`:'',tr.length?`تحويل بين حساباتك ${mt(sum(tr))}، لم يُحسب مصروفًا`:'',inn.length?`وصلك ${mt(sum(inn))}`:''].filter(Boolean).join('. ');
     if(msg)toast(msg,()=>{for(const[id,v]of old){v?items.set(id,v):items.delete(id);persist(id,v||null)}if(stamp())persist('settings',S());render()});
-    else if(say)toast('لا رسائل جديدة')}
-  catch(e){smsErr=e.message==='key'?await keyWhy():'تعذّر الوصول إلى رابط Google. تأكد أن الوصول مضبوط على Anyone.';if(say)toast(smsErr)}
+    else if(say)toast(mine?({'مكررة':'هذه الرسالة مسجلة من قبل','لم تُفهم':'لم أجد مبلغ خصم في هذا النص','رمز تحقق':'هذا رمز تحقق، لم أسجله','عملة مختلفة':'الرسالة بعملة غير عملة التطبيق','مسجلة يدويًا':'المبلغ مسجل من قبل بيدك'})[L[0]?.b.st]||'لم يتغير شيء':'لا رسائل جديدة')}
+  catch(e){if(mine){toast('تعذّر تسجيل الرسالة');return}smsErr=e.message==='key'?keyWhy():'تعذّر الوصول إلى رابط Google. تأكد أن الوصول مضبوط على Anyone.';if(say)toast(smsErr)}
   finally{busy=false;if(open?.k==='sms'&&$('#smst'))$('#smst').innerHTML=smsState()}}
-const smsState=()=>!sms.url?'<b>غير مربوط بعد</b><span>اتبع الخطوات الأربع بالترتيب.</span>':smsErr?`<b>يوجد خطأ في الربط</b><span>${smsErr}</span>`:`<b>${sms.last?'الربط يعمل':'نتحقق من الربط…'}</b>${sms.last?`<span>آخر تحديث ${new Date(sms.last).toLocaleTimeString('ar-u-nu-latn',{hour:'numeric',minute:'2-digit'})}</span>`:''}${sms.v<2||sms.log.length&&!sms.log[0].acc&&sms.log[0].amount?'<span style="color:var(--bad)">لتمييز الحسابات: انسخ الكود من جديد وانشره من Deploy ثم Manage deployments ثم New version، واجعل عبارة الأتمتة your a/c كما في الخطوة 3.</span>':''}${sms.last&&!sms.log.length?'<span>لم تصل أي رسالة من الآيفون بعد.</span>':''}${sms.log.slice(0,5).map(l=>`<span class="row"><span>${l.acc?esc(aname(l.acc))+'، ':''}${esc(l.note||'رسالة')}${l.note===l.st?'':'، '+esc(l.st)}</span><span class="n">${l.amount?m(l.amount):''}</span></span>`).join('')}`;
+const splitM=t=>String(t).split(/\n\s*\n|\n(?=\s*(?:Dear |You have |Your |[A-Z]{3} ?\d))/).map(x=>x.trim()).filter(x=>x.length>7),eat=t=>{const a=splitM(t);if(!a.length)return false;pull(true,a.map((x,i)=>({id:'p'+i,t:x,at:Date.now()})));return true};
+async function pasteSms(){let t='';try{t=await navigator.clipboard.readText()}catch{}if(/[A-Z]{3}\s*\d/.test(t)&&splitM(t).some(x=>!['لم تُفهم','رمز تحقق'].includes(bank(x,Date.now()).st)))eat(t);else sheet('paste')}
+const smsState=()=>!sms.url?'<b>غير مربوط بعد</b><span>اتبع الخطوات الثلاث بالترتيب.</span>':smsErr?`<b>يوجد خطأ في الربط</b><span>${smsErr}</span>`:`<b>${sms.last?'الربط يعمل':'نتحقق من الربط…'}</b>${sms.last?`<span>آخر تحديث ${new Date(sms.last).toLocaleTimeString('ar-u-nu-latn',{hour:'numeric',minute:'2-digit'})}</span>`:''}${sms.last&&sms.v<3?'<span style="color:var(--bad)">كود Google قديم. انسخ الكود الجديد من الخطوة 1 وانشره.</span>':''}${sms.last&&sms.v>2?`<span>${pingT(sms.ping)}</span>`:''}${sms.log.slice(0,5).map(l=>`<span class="row"><span>${l.acc?esc(aname(l.acc))+'، ':''}${esc(l.note||'رسالة')}${l.note===l.st?'':'، '+esc(l.st)}</span><span class="n">${l.amount?m(l.amount):''}</span></span>`).join('')}`;
 const cp=(t,x)=>`<button type="button" class="g" style="width:100%;margin:6px 0" data-cp="${t}">${x}</button>`;
 /* النسخ الاحتياطي */
 const bk=()=>{try{return +localStorage.getItem('murattab-bk')||0}catch{return 0}},bkd=()=>{try{localStorage.setItem('murattab-bk',Date.now())}catch{}};
-const dump=()=>JSON.stringify({app:'murattab',v:1,items:[...items],...(sms.url&&{sms:{url:sms.url,key:sms.key}})});
+const dump=()=>JSON.stringify({app:'murattab',v:1,items:[...items],...(sms.url&&{sms:{url:sms.url,key:sms.key,w:sms.w}})});
 function readBackup(t){try{const j=JSON.parse(t);if(j.app!=='murattab'||!Array.isArray(j.items))return null;const dr=/^\d{4}-\d\d-\d\d$/,M=new Map();
   for(const[id,o]of j.items){if(typeof id!=='string'||!/^[\w-]{1,60}$/.test(id)||!o||typeof o!=='object'||!['settings','exp','fix','inc','goal','dep','year','debt','acct','mv'].includes(o.kind))return null;
     for(const f of['amount','salary','target','save','start','have','paid','from','end'])if(f in o&&!(f==='paid'&&o.kind==='fix')&&o[f]!==''&&!(Number.isFinite(+o[f])&&typeof o[f]!=='object'))return null;
@@ -317,7 +332,7 @@ const V={
 start:()=>`<div class="start"><div class="wrap"><h2>اعرف كم تقدر تصرف اليوم</h2><p>أدخل راتبك مرة واحدة. نخصم التزاماتك ومدخراتك أولًا، ثم نعطيك حصة لكل يوم.</p><button class="b" data-open="settings">أدخل راتبي</button><button class="g" data-demo>شاهد مثالًا جاهزًا</button><button data-open="backup">عندي بيانات سابقة، انقلها</button></div><div class="wal">${[['fix','الالتزامات الثابتة','تُخصم من الراتب أولًا'],['save','المدخرات','تُحجز قبل الصرف'],['out','المصروفات','اكتب السعر ويُخصم فورًا'],['td','حصة اليوم','تتغير مع كل مصروف']].map(([c,t,d])=>`<div class="wc ${c}"><span><b>${t}</b><small>${d}</small></span></div>`).join('')}<div class="pool"><p>والباقي يظل في محفظتك</p></div></div></div>`,
 day(){const x=calc(),l=x.ex.filter(e=>e.date===x.t).sort((a,b)=>(b.at||0)-(a.at||0)),fq={};of('exp').forEach(e=>fq[e.amount]=(fq[e.amount]||0)+1);const qk=Object.entries(fq).filter(a=>a[1]>1).sort((a,b)=>b[1]-a[1]).slice(0,5).map(a=>a[0]);
   return `<div class="dayv"><div class="card"><p class="row"><b id="dh" style="font-weight:600"></b><span>${dt(x.t)}</span></p><p class="n huge" id="dl" aria-live="polite"></p><div><div class="lv"><b id="w"></b></div><p id="ds" style="font-size:14px;margin-top:8px"></p></div></div>
-  <div class="price"><b>السعر</b><output id="pr"></output><span>${cur()[0]}</span><button class="mic" data-say aria-label="أدخل المصروف بالصوت">${MIC}</button></div><div class="qk">${accts().length?`<select id="payacc" aria-label="ادفع من">${accOpt(S().defAcc)}</select>`:''}<button data-open="buy" data-typed>هل أقدر أشتريه؟</button>${qk.map(a=>`<button data-amt="${esc(a)}">${m(a)}</button>`).join('')}</div>
+  <div class="price"><b>السعر</b><output id="pr"></output><span>${cur()[0]}</span><button class="mic" data-say aria-label="أدخل المصروف بالصوت">${MIC}</button></div><div class="qk"><button data-paste>الصق رسالة البنك</button>${accts().length?`<select id="payacc" aria-label="ادفع من">${accOpt(S().defAcc)}</select>`:''}<button data-open="buy" data-typed>هل أقدر أشتريه؟</button>${qk.map(a=>`<button data-amt="${esc(a)}">${m(a)}</button>`).join('')}</div>
   <div class="keys">${[1,2,3,4,5,6,7,8,9].map(n=>`<button data-k="${n}">${n}</button>`).join('')}<button data-k="." aria-label="فاصلة عشرية">.</button><button data-k="0">0</button><button data-k="x" aria-label="امسح رقمًا">⌫</button><button class="ok" id="ok" data-ded>اخصم</button></div></div>
   <div class="wrap"><section><div class="row"><h2>مصروفات اليوم</h2><span>${mc(x.now)}</span></div>${l.length?`<ul class="list">${l.map(e=>`<li><button class="t" data-open="exp" data-id="${esc(e.id)}">${esc(e.note||e.cat)}${e.at?`<br><span class="s">${e.acc?esc(aname(e.acc))+'، ':''}${new Date(e.at).toLocaleTimeString('ar-u-nu-latn',{hour:'numeric',minute:'2-digit'})}</span>`:''}</button>${mc(e.amount)}<button data-del="${esc(e.id)}">حذف</button></li>`).join('')}</ul>`:'<p class="s">لم تصرف شيئًا اليوم.</p>'}</section>${grove()}</div>`},
 left(){const x=calc(),over=x.left<0;
@@ -392,11 +407,12 @@ function render(){if(mode==='load'||drag)return;const a=document.activeElement?.
 /* النماذج */
 const F=(l,n,v,a='')=>`<label class="f">${l}<input id="f-${n}" name="${n}" value="${esc(v)}" autocomplete="off" ${a}></label>`,A=(l,n,v)=>F(`${l} (${cur()[0]})`,n,v,'class="amt" inputmode="decimal" placeholder="0"');
 const SH={
-sms:()=>['ربط رسائل البنك',`<div class="res" id="smst">${smsState()}</div>
-<details ${sms.url?'':'open'}><summary>1. جهّز صندوق الرسائل في Google</summary>${cp('code','انسخ الكود')}<ol><li>افتح <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">script.google.com</a> وسجّل دخولك. في الآيفون، إن لم يظهر المحرر فاختر «طلب موقع سطح المكتب» من سفاري.</li><li>امسح الموجود والصق الكود، ثم احفظ.</li><li>اضغط Deploy ثم New deployment، واختر النوع Web app.</li><li>اجعل Execute as على Me، وWho has access على Anyone.</li><li>اضغط Deploy وانسخ رابط Web app الذي ينتهي بـ exec.</li></ol></details>
-<details ${sms.url?'':'open'}><summary>2. الصق الرابط هنا واحفظ</summary>${F('رابط Web app','url',sms.url,'dir="ltr" inputmode="url" placeholder="https://script.google.com/…/exec"')}${F('مفتاح الكود في Google (فقط إذا ظهر خطأ المفتاح)','gkey','','dir="ltr" autocapitalize="off" spellcheck="false"')}</details>
-<details><summary>3. أنشئ الأتمتة في الآيفون</summary><ol><li>افتح تطبيق الاختصارات، ثم الأتمتة، ثم +، واختر رسالة.</li><li>في «الرسالة تحتوي على» الصق هذه العبارة:${cp('trig','انسخ: your a/c')}</li><li>اختر «تشغيل فورًا» (Run Immediately)، ثم التالي، ثم أتمتة فارغة جديدة.</li><li>أضف إجراء «جلب محتويات URL» (Get Contents of URL) والصق الرابط:${cp('url','انسخ الرابط')}</li><li>افتح تفاصيله: الطريقة POST، ونص الطلب JSON، وأضف حقلين من نوع نص:</li><li>الحقل الأول اسمه <b dir="ltr">k</b> وقيمته المفتاح:${cp('key','انسخ المفتاح')}</li><li>الحقل الثاني اسمه <b dir="ltr">t</b> وقيمته متغير «مدخلات الاختصار» (Shortcut Input) من الشريط فوق لوحة المفاتيح، ثم اضغط تم.</li></ol><p class="s" style="margin-bottom:12px">اكتب k و t بحرف صغير، فالآيفون قد يكبّر الحرف الأول. يحذف كود Google رقم الحساب عدا آخر 4 أرقام قبل الحفظ.</p></details>
-<details><summary>4. جرّب</summary><p>بعد أول رسالة خصم من البنك افتح مرتّب، أو اضغط:</p><button type="button" class="g" style="width:100%;margin:6px 0" data-pull>افحص الرسائل الآن</button><button type="button" class="g" style="width:100%;margin:6px 0" data-smstest>أين العطل؟ افحص الربط</button><div class="res" id="smtest" aria-live="polite">${test}</div>${sms.url?'<button type="button" style="width:100%" data-unlink>إلغاء الربط</button>':''}</details>`,'احفظ الرابط وتحقق'],
+paste:()=>['الصق رسالة البنك','<label class="f">رسالة واحدة أو عدة رسائل<textarea id="f-txt" name="txt" dir="ltr" style="min-height:140px"></textarea></label><p class="s">انسخ الرسالة من تطبيق الرسائل: اضغط عليها مطولًا ثم Copy.</p>','سجّلها'],
+sms:()=>{const ok=sms.url&&sms.last&&!smsErr&&sms.v>2,ol=s=>`<ol>${s}</ol>`;return['ربط رسائل البنك',`<div class="res" id="smst">${smsState()}</div>
+<details ${sms.url&&sms.v>2?'':'open'}><summary>1. كود Google</summary>${cp('code','انسخ الكود')}${ol(`<li>افتح <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a> ثم مشروعك، أو New project إن كانت أول مرة.</li><li>امسح كل الموجود، والصق الكود، واحفظ.</li><li>Deploy ثم New deployment، والنوع Web app.</li><li>Execute as: Me، وWho has access: Anyone.</li><li>اضغط Deploy، ثم انسخ رابط Web app.</li>`)}</details>
+<details ${ok?'':'open'}><summary>2. الصق الرابط هنا</summary>${F('رابط Web app الجديد','url',sms.url,'dir="ltr" inputmode="url" placeholder="https://script.google.com/…/exec"')}</details>
+<details id="st3" ${ok?'open':''}><summary>3. الأتمتة في الآيفون</summary>${ok?`${cp('alink','انسخ رابط الأتمتة')}<p><b>عندك أتمتة من قبل؟</b></p>${ol('<li>افتح تفاصيل Get Contents of URL، وضع رابط الأتمتة مكان الرابط القديم.</li><li>احذف سطر k، وأبقِ سطر t وقيمته Shortcut Input.</li><li>اضغط زر التشغيل. يجب أن يظهر ok : true، ثم احفظ.</li>')}<p><b>أول مرة؟</b></p>${ol(`<li>Shortcuts، ثم Automation، ثم +، ثم Message.</li><li>Message Contains:${cp('trig','انسخ: your a/c')}</li><li>اختر Run Immediately، ثم Next، ثم New Blank Automation.</li><li>أضف Get Contents of URL والصق رابط الأتمتة.</li><li>Method: POST، وRequest Body: JSON، وحقل Text واحد: اليسار <b dir="ltr">t</b>، واليمين Shortcut Input.</li>`)}<button type="button" class="g" style="width:100%;margin:6px 0" data-smstest>افحص الربط</button><div class="res" id="smtest" aria-live="polite">${test}</div>`:'<p class="s" style="margin-bottom:12px">تظهر بعد نجاح الخطوة 2.</p>'}</details>
+${sms.url?'<button type="button" style="width:100%" data-unlink>إلغاء الربط</button>':''}`,'احفظ الرابط وتحقق']},
 buy:e=>['هل أقدر أشتريه؟',A('السعر','amount',e.amount)+F('ما هو؟ (اختياري)','what','','maxlength="60"')+'<div class="res" id="bz" aria-live="polite"></div><button type="button" class="g" style="width:100%" data-togoal>اجعله هدف ادخار</button>','اشتريته، اخصمه'],
 say:()=>['قل أو اكتب المصروف',`<div class="row" style="align-items:end;margin-bottom:14px"><label class="f grow" style="margin:0">مثال: غداء ريالين ونص<input id="f-said" name="said" autocomplete="off"></label>${(window.claude?.use?dict:SR)?`<button type="button" class="mic" id="mic" data-mic aria-label="تشغيل المايك">${MIC}</button>`:''}</div><div class="res" id="sz" aria-live="polite"></div>`,'اخصم'],
 debt:e=>[e.id?'تعديل الدين':'دين أو سلفة',`<div class="f" role="group" aria-label="النوع"><div class="chips">${[['in','لي عنده'],['out','له عليّ']].map(([k,n])=>`<label><input type="radio" name="dir" value="${k}" ${k===(e.dir||'in')?'checked':''}>${n}</label>`).join('')}</div></div>`+F('اسم الشخص','name',e.name,'maxlength="60"')+A('المبلغ','amount',e.amount)+F('موعد السداد (اختياري)','due',e.due,'type="date"')+(e.id?'':`<label class="chk"><input type="checkbox" name="now" id="f-now"> احسبه في ميزانيتي الآن: السلفة التي أعطيتها تُخصم، والدين الذي أخذته يُضاف</label>`)],
@@ -431,8 +447,9 @@ $('#form').addEventListener('submit',ev=>{ev.preventDefault();if(!open)return;co
   if(k==='mv'){close();return}
   if(k==='accts'){const n=[...new Set(v.nums.replace(/[٠-٩]/g,x=>x.charCodeAt(0)-1632).split(/[\s,،;]+/).map(t=>t.match(/(\d{4})$/)?.[1]).filter(Boolean))];if(!n.length)return bad('nums','اكتب آخر 4 أرقام من كل حساب، مثل: 1111 2222');n.forEach(x=>addAcct(x));{const ord=[...n,...accts().map(z=>z.no).filter(z=>!n.includes(z))];ord.forEach((z,i)=>{const id='acct-'+z,o=items.get(id);items.set(id,{...o,ord:i+1,name:/^حساب \d+$/.test(o.name)?'حساب '+(i+1):o.name});persist(id,items.get(id))})}close();acc='';go('acct');toast(n.length===1?'أُضيف الحساب':'أُضيفت الحسابات');return}
   if(k==='acct'){put(id,{...old,name:v.name});close();render();toast('تم الحفظ');return}
-  if(k==='sms'){const u=v.url.trim();if(!GURL.test(u))return bad('url','الرابط يجب أن يبدأ بـ script.google.com وينتهي بـ exec.');if(v.gkey.trim()){const g=v.gkey.match(/[0-9a-f]{36}/)?.[0];if(!g)return bad('gkey','المفتاح 36 حرفًا ورقمًا. انسخه كاملًا من سطر KEY في كود Google.');sms.key=g;$('#f-gkey').value=''}sms.url=u;sms.last=0;test='';smsErr='';smsKey();smsSave();$('#smst').innerHTML=smsState();pull(true);return}
-  if(k==='backup'){const M=readBackup(v.data);if(!M)return bad('data','النسخة غير صالحة. انسخها كاملة وحاول مرة أخرى.');const was=items;try{const j=JSON.parse(v.data).sms;if(WEB&&!sms.url&&j&&GURL.test(j.url)&&/^[0-9a-f]{20,80}$/.test(j.key)){sms={url:j.url,key:j.key,log:[]};smsSave()}}catch{}close();swap(M);toast('تمت الاستعادة',()=>swap(was));return}
+  if(k==='sms'){const u=v.url.trim();if(!GURL.test(u))return bad('url','الرابط يجب أن يبدأ بـ script.google.com وينتهي بـ exec.');sms.url=u;sms.last=0;test='';smsErr='';smsW();smsSave();$('#smst').innerHTML=smsState();pull(true).then(()=>{if(open?.k==='sms'&&!smsErr&&sms.v>2)sheet('sms')});return}
+  if(k==='paste'){if(!splitM(v.txt).length)return bad('txt','الصق نص الرسالة أولًا.');close();eat(v.txt);return}
+  if(k==='backup'){const M=readBackup(v.data);if(!M)return bad('data','النسخة غير صالحة. انسخها كاملة وحاول مرة أخرى.');const was=items;try{const j=JSON.parse(v.data).sms;if(WEB&&!sms.url&&j&&GURL.test(j.url)&&/^[0-9a-f]{20,80}$/.test(j.key)){sms={url:j.url,key:j.key,w:/^[0-9a-f]{18}$/.test(j.w)?j.w:'',log:[]};smsSave()}}catch{}close();swap(M);toast('تمت الاستعادة',()=>swap(was));return}
   if(k==='say'){const r=parse(v.said);if(!(r.amount>0))return bad('said','اكتب أو قل المبلغ، مثل: قهوة ريال ونص.');close();spendNow(r);return}
   if(k==='buy'){const a=amt('amount');if(a===null)return;close();typed='';spendNow({amount:a,cat:'تسوّق',note:v.what.trim()});return}
   if(k==='settle'){const a=amt('amount');if(a===null)return;const d=items.get(pre.debt),r=r3(d.amount-(+d.paid||0));if(a>r+.0005)return bad('amount',`الباقي من الدين ${mt(r)} فقط.`);close();put(pre.debt,{...d,paid:r3((+d.paid||0)+a)});const n=v.now?book(d.dir==='in'?'inc':'exp',a,(d.dir==='in'?'استلام من ':'سداد إلى ')+d.name):null;toast('تم التسجيل',()=>{put(pre.debt,d);if(n)del(n)});return}
@@ -466,8 +483,8 @@ document.addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b
   else if(d.toinc){const{id,...v}={...items.get(d.toinc),id:d.toinc},n=nid();close();put(id,{...v,inc:true});put(n,{kind:'inc',name:'إيداع في '+aname(v.acc),amount:v.amount,date:v.date});toast('أُضيف إلى دخلك',()=>{put(id,v);del(n)})}
   else if(d.toexp){const id=d.toexp,v=items.get(id);close();put(id,{kind:'exp',sms:true,amount:v.amount,cat:'يومي',note:'تحويل',acc:v.acc,date:v.date,at:v.at});toast('صار مصروفًا',()=>put(id,v))}
   else if(d.totr){const id=d.totr,v=items.get(id);close();put(id,{kind:'mv',type:'tr',acc:v.acc||'',to:'',amount:v.amount,date:v.date,at:v.at||Date.now()});toast('لم يعد محسوبًا من المصروفات',()=>put(id,v))}
-  else if(d.cp){const t={code:gs,trig:()=>TRIG,url:()=>sms.url,key:smsKey}[d.cp](),o=b.textContent;if(!t){$('#err').textContent='احفظ الرابط في الخطوة 2 أولًا.';return}(navigator.clipboard?.writeText(t)||Promise.reject()).then(()=>{b.textContent='تم النسخ';setTimeout(()=>b.textContent=o,1500)}).catch(()=>{const a=document.createElement('textarea');a.value=t;a.dir='ltr';a.readOnly=true;b.after(a);a.select()})}
-  else if('pull'in d)pull(true);
+  else if(d.cp){const t={code:gs,trig:()=>TRIG,alink}[d.cp](),o=b.textContent;if(!t){$('#err').textContent='احفظ الرابط في الخطوة 2 أولًا.';return}(navigator.clipboard?.writeText(t)||Promise.reject()).then(()=>{b.textContent='تم النسخ';setTimeout(()=>b.textContent=o,1500)}).catch(()=>{const a=document.createElement('textarea');a.value=t;a.dir='ltr';a.readOnly=true;b.after(a);a.select()})}
+  else if('paste'in d)pasteSms();
   else if('smstest'in d)selftest();
   else if('unlink'in d){sms={url:'',key:'',log:[]};try{localStorage.removeItem('murattab-sms')}catch{}close();toast('أُلغي الربط. احذف الأتمتة من الاختصارات أيضًا')}
   else if(d.day){const on=dsel!==d.day;dsel=on?d.day:'';render();if(on)$('#q').scrollIntoView({block:'center',behavior:'smooth'})}
@@ -519,7 +536,7 @@ addEventListener('storage',e=>{if(e.key==='murattab'&&mode==='local')local()});
 function local(){if(!window.claude?.use)dl={save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)}};let a=[];try{a=JSON.parse(localStorage.getItem('murattab')||'[]')}catch{}become('local',new Map(a))}
 async function boot(h){view=h?.view||fromH()||'day';typed=h?.typed||'';$('nav').hidden=$('#set').hidden=true;
   const later=()=>{if(h?.open&&S()){sheet(h.open.k,h.open.id,h.open.pre,h.vals);open.dated=h.open.dated}h=null};
-  if(!window.claude?.use){local();later();pull();setInterval(()=>document.hidden||pull(),6e4);return}
+  if(!window.claude?.use){local();later();pull();setInterval(()=>document.hidden||pull(),2e4);return}
   const T=setTimeout(()=>{if(mode==='load')waiting()},10000);
   claude.use('dictation').then(d=>{dict=d;d?.onPartial(({text})=>heard((base+' '+text).trim()));d?.onFinal(({text})=>{base=(base+' '+text).trim();heard(base)});d?.onState(({state})=>micOn(state!=='idle'))}).catch(()=>{});
   claude.use('downloads').then(d=>dl=d).catch(()=>{});
